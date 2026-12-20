@@ -4,11 +4,16 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Environment
@@ -22,8 +27,6 @@ import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.FFmpegSession
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
@@ -66,8 +69,6 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var isAutoRecordEnabled = false
 
     private var lastTriggerTimeMs = 0L
-    private var ffmpegSession: FFmpegSession? = null
-    private var tempMp4File: File? = null
 
     companion object {
         const val CMD_UP = 0
@@ -253,3 +254,4 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun takeSnapshot() {
+        val host = etHost.text.toString().trim()
