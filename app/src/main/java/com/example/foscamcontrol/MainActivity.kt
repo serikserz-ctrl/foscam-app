@@ -228,7 +228,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Знайдено: $ip:$port", Toast.LENGTH_LONG).show()
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 runOnUiThread {
                     Toast.makeText(this, "Камеру не знайдено", Toast.LENGTH_SHORT).show()
                 }
