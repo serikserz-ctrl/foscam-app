@@ -26,6 +26,10 @@ class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, at
     private var imageWidth: Int = 640
     private var imageHeight: Int = 480
 
+    fun setFaces(rects: List<Rect>, srcWidth: Int = 640, srcHeight: Int = 480) {
+        updateFaces(rects, srcWidth, srcHeight)
+    }
+
     fun updateFaces(rects: List<Rect>, srcWidth: Int, srcHeight: Int) {
         faceRects = rects
         imageWidth = srcWidth
