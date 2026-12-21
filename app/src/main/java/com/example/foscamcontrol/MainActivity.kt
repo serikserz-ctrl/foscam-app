@@ -430,4 +430,51 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
+    private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
+        val btn = findViewById<Button>(buttonId)
+        btn.isFocusable = true
+        btn.isFocusableInTouchMode = false
+
+        // Управление пальцем / мышью
+        btn.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    sendCameraCommand("decoder_control.cgi?command=$startCmd")
+                    v.isPressed = true
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    sendCameraCommand("decoder_control.cgi?command=$stopCmd")
+                    v.isPressed = false
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Управление кнопкой ОК / Enter с пульта Android TV
+        btn.setOnKeyListener { v, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            ) {
+                when (event.action) {
+                    android.view.KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            sendCameraCommand("decoder_control.cgi?command=$startCmd")
+                            v.isPressed = true
+                        }
+                        true
+                    }
+                    android.view.KeyEvent.ACTION_UP -> {
+                        sendCameraCommand("decoder_control.cgi?command=$stopCmd")
+                        v.isPressed = false
+                        true
+                    }
+                    else -> false
+                }
+            } else {
+                false
+            }
+        }
+    }
 
