@@ -1,54 +1,278 @@
-private fun stopAudioStream() {
-        isAudioPlaying = false
+package com.example.foscamviewer // <-- Замініть на ваш package, якщо відрізняється
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.*
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import kotlinx.coroutines.*
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var etIp: EditText
+    private lateinit var etPort: EditText
+    private lateinit var etUser: EditText
+    private lateinit var etPass: EditText
+    private lateinit var btnConnect: Button
+    private lateinit var btnAudio: Button
+    private lateinit var btnSnapshot: Button
+    private lateinit var btnIrOn: Button
+    private lateinit var btnIrOff: Button
+    private lateinit var tvStatus: TextView
+    private lateinit var ivVideo: ImageView
+    private lateinit var faceOverlay: FaceOverlayView
+
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var videoJob: Job? = null
+    private var audioJob: Job? = null
+    private var audioTrack: AudioTrack? = null
+
+    @Volatile
+    private var isVideoPlaying = false
+
+    @Volatile
+    private var isAudioPlaying = false
+
+    @Volatile
+    private var isAnalyzingFace = false
+
+    private var currentBitmap: Bitmap? = null
+    private var lastFaceCheckTime = 0L
+
+    private val faceDetector by lazy {
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .enableTracking()
+            .build()
+        FaceDetection.getClient(options)
     }
-    companion object {
-        private val IMA_INDEX_TABLE = intArrayOf(
-            -1, -1, -1, -1, 2, 4, 6, 8,
-            -1, -1, -1, -1, 2, 4, 6, 8
-        )
 
-        private val IMA_STEP_TABLE = intArrayOf(
-            7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
-            19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
-            50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
-            130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
-            337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
-            876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
-            2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
-            5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
-            15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
-        )
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        initViews()
+        loadSavedSettings()
+        setupListeners()
     }
 
-    private fun decodeImaAdpcm(
-        data: ByteArray,
-        offset: Int,
-        length: Int,
-        initPredictor: Int,
-        initStepIndex: Int
-    ): Triple<ShortArray, Int, Int> {
-        val samples = ShortArray(length * 2)
-        var predictor = initPredictor
-        var stepIndex = initStepIndex.coerceIn(0, 88)
-        var outPos = 0
+    private fun initViews() {
+        etIp = findViewById(R.id.etIp)
+        etPort = findViewById(R.id.etPort)
+        etUser = findViewById(R.id.etUser)
+        etPass = findViewById(R.id.etPass)
+        btnConnect = findViewById(R.id.btnConnect)
+        btnAudio = findViewById(R.id.btnAudio)
+        btnSnapshot = findViewById(R.id.btnSnapshot)
+        btnIrOn = findViewById(R.id.btnIrOn)
+        btnIrOff = findViewById(R.id.btnIrOff)
+        tvStatus = findViewById(R.id.tvStatus)
+        ivVideo = findViewById(R.id.ivVideo)
+        faceOverlay = findViewById(R.id.faceOverlay)
+    }
 
-        for (i in offset until (offset + length)) {
-            val byteVal = data[i].toInt() and 0xFF
-            for (nibbleIdx in 0..1) {
-                val code = if (nibbleIdx == 0) (byteVal and 0x0F) else ((byteVal shr 4) and 0x0F)
-                val step = IMA_STEP_TABLE[stepIndex]
-                var diff = step shr 3
-                if ((code and 1) != 0) diff += step shr 2
-                if ((code and 2) != 0) diff += step shr 1
-                if ((code and 4) != 0) diff += step
+    private fun loadSavedSettings() {
+        val prefs = getSharedPreferences("foscam_cfg", Context.MODE_PRIVATE)
+        etIp.setText(prefs.getString("ip", "192.168.1.100"))
+        etPort.setText(prefs.getString("port", "80"))
+        etUser.setText(prefs.getString("user", "admin"))
+        etPass.setText(prefs.getString("pass", ""))
+    }
 
-                predictor = if ((code and 8) != 0) predictor - diff else predictor + diff
-                predictor = predictor.coerceIn(-32768, 32767)
+    private fun saveSettings() {
+        getSharedPreferences("foscam_cfg", Context.MODE_PRIVATE).edit()
+            .putString("ip", etIp.text.toString().trim())
+            .putString("port", etPort.text.toString().trim())
+            .putString("user", etUser.text.toString().trim())
+            .putString("pass", etPass.text.toString())
+            .apply()
+    }
 
-                stepIndex = (stepIndex + IMA_INDEX_TABLE[code]).coerceIn(0, 88)
-                samples[outPos++] = predictor.toShort()
+    private fun getBaseUrl(): String {
+        val ip = etIp.text.toString().trim()
+        val port = etPort.text.toString().trim().ifEmpty { "80" }
+        return "http://$ip:$port"
+    }
+
+    private fun getAuthParams(): String {
+        val user = etUser.text.toString().trim()
+        val pass = etPass.text.toString()
+        return "user=$user&pwd=$pass"
+    }
+
+    private fun setupListeners() {
+        btnConnect.setOnClickListener {
+            if (isVideoPlaying) {
+                stopVideoStream()
+                stopAudioStream()
+                btnConnect.text = "Підключити"
+                tvStatus.text = "Відключено"
+            } else {
+                saveSettings()
+                startVideoStream()
+                btnConnect.text = "Зупинити"
             }
         }
-        return Triple(samples, predictor, stepIndex)
+
+        btnAudio.setOnClickListener {
+            if (isAudioPlaying) {
+                stopAudioStream()
+                btnAudio.text = "Звук: ВИМК"
+            } else {
+                startAudioStream()
+                btnAudio.text = "Звук: УВІМК"
+            }
+        }
+
+        btnSnapshot.setOnClickListener {
+            currentBitmap?.let { saveBitmapToGallery(it) }
+                ?: Toast.makeText(this, "Немає активного кадру", Toast.LENGTH_SHORT).show()
+        }
+
+        btnIrOn.setOnClickListener { sendPtzCommand(95) }
+        btnIrOff.setOnClickListener { sendPtzCommand(94) }
+
+        setupPtzButton(R.id.btnUp, 0, 1)
+        setupPtzButton(R.id.btnDown, 2, 3)
+        setupPtzButton(R.id.btnLeft, 4, 5)
+        setupPtzButton(R.id.btnRight, 6, 7)
+        findViewById<Button>(R.id.btnCenter).setOnClickListener { sendPtzCommand(25) }
     }
-}
+
+    private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
+        findViewById<Button>(buttonId).setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    sendPtzCommand(startCmd)
+                    v.isPressed = true
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    sendPtzCommand(stopCmd)
+                    v.isPressed = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun sendPtzCommand(command: Int) {
+        val urlStr = "${getBaseUrl()}/decoder_control.cgi?command=$command&${getAuthParams()}"
+        scope.launch(Dispatchers.IO) {
+            try {
+                val conn = URL(urlStr).openConnection() as HttpURLConnection
+                conn.connectTimeout = 3000
+                conn.readTimeout = 3000
+                conn.responseCode
+                conn.disconnect()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    // --- ВІДЕОПОТІК MJPEG ---
+    private fun startVideoStream() {
+        if (isVideoPlaying) return
+        isVideoPlaying = true
+        tvStatus.text = "Підключення до відео..."
+
+        val streamUrl = "${getBaseUrl()}/videostream.cgi?${getAuthParams()}"
+
+        videoJob = scope.launch(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = URL(streamUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                val inputStream = conn.inputStream
+
+                withContext(Dispatchers.Main) {
+                    tvStatus.text = "Онлайн"
+                }
+
+                val frameBuffer = ByteArrayOutputStream()
+                val readBuf = ByteArray(4096)
+                var prevByte = -1
+                var inJpeg = false
+
+                while (isActive && isVideoPlaying) {
+                    val bytesRead = inputStream.read(readBuf)
+                    if (bytesRead <= 0) break
+
+                    for (i in 0 until bytesRead) {
+                        val currByte = readBuf[i].toInt() and 0xFF
+
+                        if (!inJpeg) {
+                            if (prevByte == 0xFF && currByte == 0xD8) {
+                                inJpeg = true
+                                frameBuffer.reset()
+                                frameBuffer.write(0xFF)
+                                frameBuffer.write(0xD8)
+                            }
+                        } else {
+                            frameBuffer.write(currByte)
+                            if (prevByte == 0xFF && currByte == 0xD9) {
+                                inJpeg = false
+                                val jpegBytes = frameBuffer.toByteArray()
+                                val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+                                if (bitmap != null) {
+                                    currentBitmap = bitmap
+                                    withContext(Dispatchers.Main) {
+                                        ivVideo.setImageBitmap(bitmap)
+                                    }
+                                    detectFacesThrottled(bitmap)
+                                }
+                            }
+                        }
+                        prevByte = currByte
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    tvStatus.text = "Помилка відео: ${e.localizedMessage}"
+                    btnConnect.text = "Підключити"
+                }
+            } finally {
+                isVideoPlaying = false
+                conn?.disconnect()
+            }
+        }
+    }
+
+    private fun stopVideoStream() {
+        isVideoPlaying = false
+        videoJob?.cancel()
+        faceOverlay.clear()
+    }
+
+    // --- РОЗПІЗНАВАННЯ ОБЛИЧ (ML KIT) ---
+    private fun detectFacesThrottled(bitmap: Bitmap) {
+        val now = System.currentTimeMillis()
+        if (isAnalyzingFace || now - lastFaceCheckTime < 300) return
+        lastFaceCheckTime = now
+        isAnalyzingFace = true
+
+        val image = InputImage.fromBitmap(bitmap, 0)
+        faceDetector.process(image)
+            .addOnSuccessListener { faces ->
+                faceOverlay.updateFaces(faces, bitmap.width, bitmap.height)
