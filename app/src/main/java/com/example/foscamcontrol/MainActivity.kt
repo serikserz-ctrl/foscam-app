@@ -47,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnIrOff: Button
     private lateinit var imageView: ImageView
     private lateinit var faceOverlay: FaceOverlayView
+    private lateinit var imageView: ImageView
 
     private val isStreaming = AtomicBoolean(false)
     private val isAudioPlaying = AtomicBoolean(false)
