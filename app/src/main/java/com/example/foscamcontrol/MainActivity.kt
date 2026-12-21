@@ -241,7 +241,6 @@ class MainActivity : AppCompatActivity() {
         isStreaming.set(false)
         faceOverlay.setFaces(emptyList(), 1, 1)
     }
-
     private fun startAudioStream() {
         isAudioPlaying.set(true)
         networkExecutor.execute {
@@ -255,13 +254,215 @@ class MainActivity : AppCompatActivity() {
                     AudioFormat.ENCODING_PCM_16BIT
                 )
 
+                val audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+
+                val audioFormat = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+
                 audioTrack = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setAudioAttributes(audioAttributes)
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(minBufSize.coerceAtLeast(2048))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+
+                audioTrack.play()
+
+                conn = openAuthenticatedConnection("audiostream.cgi")
+                val input = BufferedInputStream(conn.inputStream)
+
+                val header = ByteArray(4)
+                val adpcmBuf = ByteArray(160)
+                val pcmOut = ShortArray(320)
+
+                while (isAudioPlaying.get()) {
+                    if (!readExact(input, header, 4)) break
+                    val magic = String(header, Charsets.US_ASCII)
+                    if (magic == "MO_V") {
+                        val lenBytes = ByteArray(19)
+                        if (!readExact(input, lenBytes, 19)) break
+                        val payloadLen =
+                            (lenBytes[11].toInt() and 0xFF) or
+                            ((lenBytes[12].toInt() and 0xFF) shl 8) or
+                            ((lenBytes[13].toInt() and 0xFF) shl 16) or
+                            ((lenBytes[14].toInt() and 0xFF) shl 24)
+
+                        if (payloadLen in 1..4096) {
+                            val data = ByteArray(payloadLen)
+                            if (!readExact(input, data, payloadLen)) break
+                            if (payloadLen >= 168) {
+                                val predictor = (data[8].toInt() and 0xFF) or (data[9].toInt() shl 8)
+                                val stepIndex = (data[10].toInt() and 0xFF).coerceIn(0, 88)
+                                val adpcmLen = (payloadLen - 12).coerceAtMost(160)
+                                System.arraycopy(data, 12, adpcmBuf, 0, adpcmLen)
+                                decodeImaAdpcm(adpcmBuf, adpcmLen, predictor, stepIndex, pcmOut)
+                                audioTrack.write(pcmOut, 0, adpcmLen * 2)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Audio error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    btnAudio.text = "Audio Off"
+                }
+            } finally {
+                isAudioPlaying.set(false)
+                try {
+                    audioTrack?.stop()
+                    audioTrack?.release()
+                } catch (_: Exception) {
+                }
+                conn?.disconnect()
+            }
+        }
+    }
+
+    private fun stopAudioStream() {
+        isAudioPlaying.set(false)
+    }
+
+    private fun readExact(input: InputStream, buffer: ByteArray, length: Int): Boolean {
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(buffer, offset, length - offset)
+            if (read == -1) return false
+            offset += read
+        }
+        return true
+    }
+
+    private fun decodeImaAdpcm(
+        adpcmData: ByteArray,
+        length: Int,
+        initialPredictor: Int,
+        initialIndex: Int,
+        pcmOut: ShortArray
+    ) {
+        var predictor = initialPredictor
+        var stepIndex = initialIndex.coerceIn(0, 88)
+        var outPos = 0
+
+        for (i in 0 until length) {
+            val byteVal = adpcmData[i].toInt() and 0xFF
+            for (nibbleShift in intArrayOf(0, 4)) {
+                val nibble = (byteVal shr nibbleShift) and 0x0F
+                val step = IMA_STEP_TABLE[stepIndex]
+
+                var diff = step shr 3
+                if ((nibble and 1) != 0) diff += step shr 2
+                if ((nibble and 2) != 0) diff += step shr 1
+                if ((nibble and 4) != 0) diff += step
+
+                predictor = if ((nibble and 8) != 0) predictor - diff else predictor + diff
+                predictor = predictor.coerceIn(-32768, 32767)
+
+                stepIndex = (stepIndex + IMA_INDEX_TABLE[nibble]).coerceIn(0, 88)
+                pcmOut[outPos++] = predictor.toShort()
+            }
+        }
+    }
+
+    private fun detectFacesThrottled(bitmap: Bitmap) {
+        val now = System.currentTimeMillis()
+        if (now - lastFaceCheckTime < 250 || !isDetectingFaces.compareAndSet(false, true)) return
+        lastFaceCheckTime = now
+
+        val image = InputImage.fromBitmap(bitmap, 0)
+        faceDetector.process(image)
+            .addOnSuccessListener { faces ->
+                val boxes = faces.map { RectF(it.boundingBox) }
+                faceOverlay.setFaces(boxes, bitmap.width, bitmap.height)
+            }
+            .addOnCompleteListener {
+                isDetectingFaces.set(false)
+            }
+    }
+
+    private fun saveBitmapToGallery(bitmap: Bitmap) {
+        val filename = "Foscam_${System.currentTimeMillis()}.jpg"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Foscam")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+            }
+            Toast.makeText(this, "Snapshot saved to Pictures/Foscam", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Failed to save snapshot", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopVideoStream()
+        stopAudioStream()
+        faceDetector.close()
+        networkExecutor.shutdownNow()
+    }
+}
+
+class FaceOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : View(context, attrs, defStyleAttr) {
+
+    private var faceBoxes: List<RectF> = emptyList()
+    private var imgWidth = 1
+    private var imgHeight = 1
+
+    private val boxPaint = Paint().apply {
+        color = Color.GREEN
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+        isAntiAlias = true
+    }
+
+    fun setFaces(boxes: List<RectF>, imageWidth: Int, imageHeight: Int) {
+        faceBoxes = boxes
+        imgWidth = imageWidth.coerceAtLeast(1)
+        imgHeight = imageHeight.coerceAtLeast(1)
+        postInvalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (faceBoxes.isEmpty()) return
+
+        val viewW = width.toFloat()
+        val viewH = height.toFloat()
+        val scale = minOf(viewW / imgWidth, viewH / imgHeight)
+        val offsetX = (viewW - imgWidth * scale) / 2f
+        val offsetY = (viewH - imgHeight * scale) / 2f
+
+        for (box in faceBoxes) {
+            val mapped = RectF(
+                box.left * scale + offsetX,
+                box.top * scale + offsetY,
+                box.right * scale + offsetX,
+                box.bottom * scale + offsetY
+            )
+            canvas.drawRect(mapped, boxPaint)
+        }
+    }
+}
