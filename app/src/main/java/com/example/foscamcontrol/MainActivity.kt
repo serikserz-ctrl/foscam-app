@@ -87,7 +87,7 @@ class MainActivity : AppCompatActivity() {
         btnSnapshot = findViewById(R.id.btnSnapshot)
         btnIrOn = findViewById(R.id.btnIrOn)
         btnIrOff = findViewById(R.id.btnIrOff)
-        imageView = findViewById(R.id.imageView)
+        imageView = findViewById(R.id.ivVideo)
         faceOverlay = findViewById(R.id.faceOverlay)
 
         btnConnect.setOnClickListener {
