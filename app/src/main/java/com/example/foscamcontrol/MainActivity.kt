@@ -30,13 +30,16 @@ import androidx.appcompat.widget.SwitchCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Socket
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -81,6 +84,23 @@ class MainActivity : AppCompatActivity() {
         const val CMD_RIGHT_STOP = 7
         const val CMD_IR_OFF = 94
         const val CMD_IR_ON = 95
+
+        private val IMA_INDEX_TABLE = intArrayOf(
+            -1, -1, -1, -1, 2, 4, 6, 8,
+            -1, -1, -1, -1, 2, 4, 6, 8
+        )
+
+        private val IMA_STEP_TABLE = intArrayOf(
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
+            19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+            50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+            130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
+            337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+            876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+            2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+            5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+            15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility", "SetJavaScriptEnabled")
@@ -115,6 +135,44 @@ class MainActivity : AppCompatActivity() {
 
         setupFeatureSwitches()
         loadSavedCredentials()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupHoldButton(button: Button, startCmd: Int, stopCmd: Int) {
+        button.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    sendCameraCommand(startCmd)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    sendCameraCommand(stopCmd)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun sendCameraCommand(command: Int) {
+        val host = etHost.text.toString().trim()
+        val user = etUser.text.toString().trim()
+        val pass = etPass.text.toString().trim()
+        if (host.isEmpty()) return
+
+        thread {
+            try {
+                val url = URL("http://$host/decoder_control.cgi?command=$command&user=$user&pwd=$pass")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.connectTimeout = 2000
+                conn.readTimeout = 2000
+                conn.inputStream.close()
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun loadSavedCredentials() {
@@ -205,53 +263,3 @@ class MainActivity : AppCompatActivity() {
             try {
                 socket = DatagramSocket()
                 socket.broadcast = true
-                socket.soTimeout = 3000
-
-                val header = byteArrayOf(
-                    0x4D, 0x4F, 0x5F, 0x49,
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01
-                )
-                socket.send(DatagramPacket(header, header.size, InetAddress.getByName("255.255.255.255"), 10000))
-
-                val buf = ByteArray(512)
-                val reply = DatagramPacket(buf, buf.size)
-                socket.receive(reply)
-
-                if (reply.length >= 54) {
-                    val ip = "${buf[36].toInt() and 0xFF}.${buf[37].toInt() and 0xFF}." +
-                             "${buf[38].toInt() and 0xFF}.${buf[39].toInt() and 0xFF}"
-                    val port = ((buf[52].toInt() and 0xFF) shl 8) or (buf[53].toInt() and 0xFF)
-                    runOnUiThread {
-                        etHost.setText("$ip:$port")
-                        saveCredentials()
-                        Toast.makeText(this, "Знайдено: $ip:$port", Toast.LENGTH_LONG).show()
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, "Камеру не знайдено", Toast.LENGTH_SHORT).show()
-                }
-            } finally {
-                socket?.close()
-            }
-        }
-    }
-
-    private fun startVideoStream() {
-        val host = etHost.text.toString().trim()
-        val user = etUser.text.toString().trim()
-        val pass = etPass.text.toString().trim()
-        if (host.isEmpty()) return
-
-        saveCredentials()
-
-        val streamUrl = "http://$host/videostream.cgi?user=$user&pwd=$pass"
-        val html = "<html><body style='margin:0;padding:0;background:#000;display:flex;justify-content:center;align-items:center;height:100%;'>" +
-                   "<img src='$streamUrl' style='width:100%;height:auto;' />" +
-                   "</body></html>"
-        webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-    }
-
-    private fun takeSnapshot() {
-        val host = etHost.text.toString().trim()
