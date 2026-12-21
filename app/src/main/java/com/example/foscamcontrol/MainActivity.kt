@@ -470,11 +470,17 @@ class MainActivity : AppCompatActivity() {
                         v.isPressed = false
                         true
                     }
-                    else -> false
-                }
-            } else {
-                false
-            }
-        }
-    }
+                        override fun onDestroy() {
+                        super.onDestroy()
+                        stopVideoStream()
+                        stopAudioStream()
+                        networkExecutor.shutdownNow()
+                    }
+
+                    private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
+                    val btn = findViewById<Button>(buttonId)
+        // ... остальной код метода ...
+       
+     }
+ } // <--- Это закрывающая скобка класса MainActivity, она должна быть самой последней строкой в файле
 
