@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.Button
 import android.widget.EditText
@@ -123,7 +124,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
-        findViewById<Button>(buttonId).setOnTouchListener { v, event ->
+        val btn = findViewById<Button>(buttonId)
+        btn.isFocusable = true
+        btn.isFocusableInTouchMode = false
+
+        btn.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     sendCameraCommand("decoder_control.cgi?command=$startCmd")
@@ -136,6 +141,30 @@ class MainActivity : AppCompatActivity() {
                     true
                 }
                 else -> false
+            }
+        }
+
+        btn.setOnKeyListener { v, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER
+            ) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            sendCameraCommand("decoder_control.cgi?command=$startCmd")
+                            v.isPressed = true
+                        }
+                        true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        sendCameraCommand("decoder_control.cgi?command=$stopCmd")
+                        v.isPressed = false
+                        true
+                    }
+                    else -> false
+                }
+            } else {
+                false
             }
         }
     }
@@ -240,8 +269,7 @@ class MainActivity : AppCompatActivity() {
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
                 )
-
-                val audioAttributes = AudioAttributes.Builder()
+                            val audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
@@ -429,58 +457,4 @@ class MainActivity : AppCompatActivity() {
         networkExecutor.shutdownNow()
     }
 }
-
-    private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
-        val btn = findViewById<Button>(buttonId)
-        btn.isFocusable = true
-        btn.isFocusableInTouchMode = false
-
-        // Управление пальцем / мышью
-        btn.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    sendCameraCommand("decoder_control.cgi?command=$startCmd")
-                    v.isPressed = true
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    sendCameraCommand("decoder_control.cgi?command=$stopCmd")
-                    v.isPressed = false
-                    true
-                }
-                else -> false
-            }
-        }
-
-        // Управление кнопкой ОК / Enter с пульта Android TV
-        btn.setOnKeyListener { v, keyCode, event ->
-            if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
-                keyCode == android.view.KeyEvent.KEYCODE_ENTER
-            ) {
-                when (event.action) {
-                    android.view.KeyEvent.ACTION_DOWN -> {
-                        if (event.repeatCount == 0) {
-                            sendCameraCommand("decoder_control.cgi?command=$startCmd")
-                            v.isPressed = true
-                        }
-                        true
-                    }
-                    android.view.KeyEvent.ACTION_UP -> {
-                        sendCameraCommand("decoder_control.cgi?command=$stopCmd")
-                        v.isPressed = false
-                        true
-                    }
-                        override fun onDestroy() {
-                        super.onDestroy()
-                        stopVideoStream()
-                        stopAudioStream()
-                        networkExecutor.shutdownNow()
-                    }
-
-                    private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
-                    val btn = findViewById<Button>(buttonId)
-        // ... остальной код метода ...
-       
-     }
- } // <--- Это закрывающая скобка класса MainActivity, она должна быть самой последней строкой в файле
 
