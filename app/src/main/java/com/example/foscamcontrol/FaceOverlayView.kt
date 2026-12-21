@@ -5,53 +5,54 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
 
-class FaceOverlayView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
+class FaceOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : View(context, attrs, defStyleAttr) {
 
-    private val boxPaint = Paint().apply {
+    private var faces: List<Rect> = emptyList()
+    private var imageWidth: Int = 1
+    private var imageHeight: Int = 1
+
+    private val paint = Paint().apply {
         color = Color.GREEN
         style = Paint.Style.STROKE
-        strokeWidth = 6f
+        strokeWidth = 5f
+        isAntiAlias = true
     }
 
-    private val textPaint = Paint().apply {
-        color = Color.GREEN
-        textSize = 42f
-        isFakeBoldText = true
-    }
-
-    private var faceRects: List<Rect> = emptyList()
-    private var imageWidth: Int = 640
-    private var imageHeight: Int = 480
-
-    fun setFaces(rects: List<Rect>, srcWidth: Int = 640, srcHeight: Int = 480) {
-        updateFaces(rects, srcWidth, srcHeight)
-    }
-
-    fun updateFaces(rects: List<Rect>, srcWidth: Int, srcHeight: Int) {
-        faceRects = rects
-        imageWidth = srcWidth
-        imageHeight = srcHeight
+    fun setFaces(boxes: List<Rect>, imgWidth: Int, imgHeight: Int) {
+        this.faces = boxes
+        this.imageWidth = imgWidth.coerceAtLeast(1)
+        this.imageHeight = imgHeight.coerceAtLeast(1)
         postInvalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (faceRects.isEmpty() || imageWidth == 0 || imageHeight == 0) return
+        if (faces.isEmpty() || width == 0 || height == 0) return
 
-        val scaleX = width.toFloat() / imageWidth
-        val scaleY = height.toFloat() / imageHeight
+        // Учитываем fitCenter у ImageView, чтобы рамки точно ложились на лицо
+        val scale = minOf(
+            width.toFloat() / imageWidth.toFloat(),
+            height.toFloat() / imageHeight.toFloat()
+        )
+        val offsetX = (width - imageWidth * scale) / 2f
+        val offsetY = (height - imageHeight * scale) / 2f
 
-        for (rect in faceRects) {
-            val left = rect.left * scaleX
-            val top = rect.top * scaleY
-            val right = rect.right * scaleX
-            val bottom = rect.bottom * scaleY
-
-            canvas.drawRect(left, top, right, bottom, boxPaint)
-            canvas.drawText("Обличчя", left, (top - 10f).coerceAtLeast(40f), textPaint)
+        for (rect in faces) {
+            val mappedRect = RectF(
+                rect.left * scale + offsetX,
+                rect.top * scale + offsetY,
+                rect.right * scale + offsetX,
+                rect.bottom * scale + offsetY
+            )
+            canvas.drawRect(mappedRect, paint)
         }
     }
 }
