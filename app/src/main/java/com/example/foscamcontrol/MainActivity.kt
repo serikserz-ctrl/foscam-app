@@ -3,9 +3,12 @@ package com.example.foscamcontrol
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.PointF
+import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.FaceDetector
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -17,9 +20,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.FaceDetection
-import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -49,13 +49,6 @@ class MainActivity : AppCompatActivity() {
     private var lastFaceCheckTime = 0L
 
     private val networkExecutor = Executors.newCachedThreadPool()
-
-    private val faceDetector by lazy {
-        val options = FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .build()
-        FaceDetection.getClient(options)
-    }
 
     companion object {
         private val IMA_INDEX_TABLE = intArrayOf(
@@ -368,15 +361,38 @@ class MainActivity : AppCompatActivity() {
         if (now - lastFaceCheckTime < 250 || !isDetectingFaces.compareAndSet(false, true)) return
         lastFaceCheckTime = now
 
-        val image = InputImage.fromBitmap(bitmap, 0)
-        faceDetector.process(image)
-            .addOnSuccessListener { faces ->
-                val boxes = faces.map { it.boundingBox }
-                faceOverlay.setFaces(boxes, bitmap.width, bitmap.height)
-            }
-            .addOnCompleteListener {
+        networkExecutor.execute {
+            try {
+                val w = if (bitmap.width % 2 == 0) bitmap.width else bitmap.width - 1
+                val h = bitmap.height
+                if (w <= 0 || h <= 0) return@execute
+
+                val scaled = if (w == bitmap.width) bitmap else Bitmap.createScaledBitmap(bitmap, w, h, false)
+                val rgb565 = scaled.copy(Bitmap.Config.RGB_565, false)
+
+                val maxFaces = 5
+                val detector = FaceDetector(w, h, maxFaces)
+                val foundFaces = arrayOfNulls<FaceDetector.Face>(maxFaces)
+                val count = detector.findFaces(rgb565, foundFaces)
+
+                val boxes = ArrayList<Rect>(count)
+                val midPoint = PointF()
+                for (i in 0 until count) {
+                    val f = foundFaces[i] ?: continue
+                    f.getMidPoint(midPoint)
+                    val eyeDist = f.eyesDistance()
+                    val left = (midPoint.x - eyeDist * 1.3f).toInt()
+                    val top = (midPoint.y - eyeDist * 1.4f).toInt()
+                    val right = (midPoint.x + eyeDist * 1.3f).toInt()
+                    val bottom = (midPoint.y + eyeDist * 1.8f).toInt()
+                    boxes.add(Rect(left, top, right, bottom))
+                }
+                faceOverlay.setFaces(boxes, w, h)
+            } catch (_: Exception) {
+            } finally {
                 isDetectingFaces.set(false)
             }
+        }
     }
 
     private fun saveBitmapToGallery(bitmap: Bitmap) {
@@ -410,8 +426,8 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         stopVideoStream()
         stopAudioStream()
-        faceDetector.close()
         networkExecutor.shutdownNow()
     }
 }
+
 
