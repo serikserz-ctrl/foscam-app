@@ -1,13 +1,8 @@
 package com.example.foscamcontrol
 
 import android.content.ContentValues
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -15,10 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.AttributeSet
 import android.util.Base64
 import android.view.MotionEvent
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -47,7 +40,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnIrOff: Button
     private lateinit var imageView: ImageView
     private lateinit var faceOverlay: FaceOverlayView
-    private lateinit var imageView: ImageView
 
     private val isStreaming = AtomicBoolean(false)
     private val isAudioPlaying = AtomicBoolean(false)
@@ -242,6 +234,7 @@ class MainActivity : AppCompatActivity() {
         isStreaming.set(false)
         faceOverlay.setFaces(emptyList(), 1, 1)
     }
+
     private fun startAudioStream() {
         isAudioPlaying.set(true)
         networkExecutor.execute {
@@ -378,7 +371,7 @@ class MainActivity : AppCompatActivity() {
         val image = InputImage.fromBitmap(bitmap, 0)
         faceDetector.process(image)
             .addOnSuccessListener { faces ->
-                val boxes = faces.map { RectF(it.boundingBox) }
+                val boxes = faces.map { it.boundingBox }
                 faceOverlay.setFaces(boxes, bitmap.width, bitmap.height)
             }
             .addOnCompleteListener {
@@ -421,3 +414,4 @@ class MainActivity : AppCompatActivity() {
         networkExecutor.shutdownNow()
     }
 }
+
