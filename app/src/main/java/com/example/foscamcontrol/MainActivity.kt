@@ -1,8 +1,13 @@
-package com.example.foscamviewer // <-- Замініть на ваш package, якщо відрізняється
+package com.example.foscamcontrol
 
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.*
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -13,13 +18,24 @@ import android.provider.MediaStore
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
-import android.widget.*
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -262,17 +278,3 @@ class MainActivity : AppCompatActivity() {
     private fun stopVideoStream() {
         isVideoPlaying = false
         videoJob?.cancel()
-        faceOverlay.clear()
-    }
-
-    // --- РОЗПІЗНАВАННЯ ОБЛИЧ (ML KIT) ---
-    private fun detectFacesThrottled(bitmap: Bitmap) {
-        val now = System.currentTimeMillis()
-        if (isAnalyzingFace || now - lastFaceCheckTime < 300) return
-        lastFaceCheckTime = now
-        isAnalyzingFace = true
-
-        val image = InputImage.fromBitmap(bitmap, 0)
-        faceDetector.process(image)
-            .addOnSuccessListener { faces ->
-                faceOverlay.updateFaces(faces, bitmap.width, bitmap.height)
