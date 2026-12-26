@@ -449,6 +449,12 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Failed to save snapshot", Toast.LENGTH_SHORT).show()
         }
     }
+if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)?.apply {
+        hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+}
 
     override fun onDestroy() {
         super.onDestroy()
