@@ -1,6 +1,8 @@
 package com.example.foscamcontrol
 
 import android.content.ContentValues
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PointF
@@ -19,8 +21,12 @@ import android.view.MotionEvent
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -32,8 +38,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : AppCompatActivity() {
 
     private lateinit var etIp: EditText
+    private lateinit var etPort: EditText
     private lateinit var etUser: EditText
     private lateinit var etPass: EditText
+    private lateinit var tvStatus: TextView
     private lateinit var btnConnect: Button
     private lateinit var btnAudio: Button
     private lateinit var btnSnapshot: Button
@@ -73,9 +81,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        // Вмикаємо справжній повноекранний режим у горизонтальній орієнтації
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            WindowCompat.getInsetsController(window, window.decorView)?.apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+
         etIp = findViewById(R.id.etIp)
+        etPort = findViewById(R.id.etPort)
         etUser = findViewById(R.id.etUser)
         etPass = findViewById(R.id.etPass)
+        tvStatus = findViewById(R.id.tvStatus)
         btnConnect = findViewById(R.id.btnConnect)
         btnAudio = findViewById(R.id.btnAudio)
         btnSnapshot = findViewById(R.id.btnSnapshot)
@@ -84,24 +102,35 @@ class MainActivity : AppCompatActivity() {
         imageView = findViewById(R.id.ivVideo)
         faceOverlay = findViewById(R.id.faceOverlay)
 
+        // Поворот екрану подвійним натисканням на відео
+        imageView.setOnClickListener {
+            requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+
         btnConnect.setOnClickListener {
             if (isStreaming.get()) {
                 stopVideoStream()
                 stopAudioStream()
-                btnConnect.text = "Connect"
+                btnConnect.text = "СТАРТ"
+                tvStatus.text = "● Відключено"
             } else {
                 startVideoStream()
-                btnConnect.text = "Disconnect"
+                btnConnect.text = "СТОП"
+                tvStatus.text = "● Підключення..."
             }
         }
 
         btnAudio.setOnClickListener {
             if (isAudioPlaying.get()) {
                 stopAudioStream()
-                btnAudio.text = "Audio Off"
+                btnAudio.text = "🔇 Звук"
             } else {
                 startAudioStream()
-                btnAudio.text = "Audio On"
+                btnAudio.text = "🔊 Звук"
             }
         }
 
@@ -110,7 +139,7 @@ class MainActivity : AppCompatActivity() {
             if (bmp != null) {
                 saveBitmapToGallery(bmp)
             } else {
-                Toast.makeText(this, "No video frame available", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Немає кадру для збереження", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -121,10 +150,14 @@ class MainActivity : AppCompatActivity() {
         setupPtzButton(R.id.btnDown, 2, 3)
         setupPtzButton(R.id.btnLeft, 4, 5)
         setupPtzButton(R.id.btnRight, 6, 7)
+
+        findViewById<Button>(R.id.btnCenter)?.setOnClickListener {
+            sendCameraCommand("decoder_control.cgi?command=25")
+        }
     }
 
     private fun setupPtzButton(buttonId: Int, startCmd: Int, stopCmd: Int) {
-        val btn = findViewById<Button>(buttonId)
+        val btn = findViewById<Button>(buttonId) ?: return
         btn.isFocusable = true
         btn.isFocusableInTouchMode = false
 
@@ -171,7 +204,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun getBaseUrl(): String {
         val raw = etIp.text.toString().trim().removeSuffix("/")
-        return if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+        val port = etPort.text.toString().trim()
+        val withProtocol = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+        return if (port.isNotEmpty() && !raw.contains(":")) "$withProtocol:$port" else withProtocol
     }
 
     private fun openAuthenticatedConnection(endpoint: String): HttpURLConnection {
@@ -205,6 +240,7 @@ class MainActivity : AppCompatActivity() {
         isStreaming.set(true)
         networkExecutor.execute {
             var conn: HttpURLConnection? = null
+            var connectedNotified = false
             try {
                 conn = openAuthenticatedConnection("videostream.cgi")
                 val inputStream = BufferedInputStream(conn.inputStream)
@@ -233,6 +269,10 @@ class MainActivity : AppCompatActivity() {
                                 currentBitmap = bitmap
                                 detectFacesThrottled(bitmap)
                                 runOnUiThread {
+                                    if (!connectedNotified) {
+                                        connectedNotified = true
+                                        tvStatus.text = "● Онлайн (натисніть на відео для повороту)"
+                                    }
                                     imageView.setImageBitmap(bitmap)
                                 }
                             }
@@ -242,8 +282,9 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "Video error: ${e.message}", Toast.LENGTH_SHORT).show()
-                    btnConnect.text = "Connect"
+                    Toast.makeText(this, "Помилка відео: ${e.message}", Toast.LENGTH_SHORT).show()
+                    btnConnect.text = "СТАРТ"
+                    tvStatus.text = "● Помилка підключення"
                 }
             } finally {
                 isStreaming.set(false)
@@ -269,7 +310,7 @@ class MainActivity : AppCompatActivity() {
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
                 )
-                            val audioAttributes = AudioAttributes.Builder()
+                val audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
@@ -324,8 +365,8 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "Audio error: ${e.message}", Toast.LENGTH_SHORT).show()
-                    btnAudio.text = "Audio Off"
+                    Toast.makeText(this, "Помилка аудіо: ${e.message}", Toast.LENGTH_SHORT).show()
+                    btnAudio.text = "🔇 Звук"
                 }
             } finally {
                 isAudioPlaying.set(false)
@@ -444,17 +485,11 @@ class MainActivity : AppCompatActivity() {
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 contentResolver.update(uri, values, null, null)
             }
-            Toast.makeText(this, "Snapshot saved to Pictures/Foscam", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Фото збережено в Pictures/Foscam", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "Failed to save snapshot", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Помилка збереження фото", Toast.LENGTH_SHORT).show()
         }
     }
-if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)?.apply {
-        hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-        systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-    }
-}
 
     override fun onDestroy() {
         super.onDestroy()
@@ -463,4 +498,3 @@ if (resources.configuration.orientation == android.content.res.Configuration.ORI
         networkExecutor.shutdownNow()
     }
 }
-
